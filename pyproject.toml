@@ -1,0 +1,39 @@
+[project]
+name = "evault"
+version = "1.1.1"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Osama2669" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "certifi>=2026.11.20",
+    "cryptography>=51.0.1",
+    "fastapi>=0.170.4",
+    "jinja2>=3.1.6",
+    "playwright>=1.66.1",
+    "pydantic>=2.14.4",
+    "requests>=2.34.2",
+    "rfc3161-client>=1.0.9",
+    "typer>=0.31.1",
+    "uvicorn>=0.58.0",
+    "yt-dlp>=2026.12.12",
+]
+
+[project.scripts]
+evault = "evault.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+# Keeps test cases out of the system temp directory.
+addopts = "--basetemp=.pytest_tmp"

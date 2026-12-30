@@ -1,0 +1,30 @@
+[package]
+name = "evault-verify"
+version = "1.1.1"
+edition = "2024"
+description = "Standalone verifier and read-only viewer for evault cases"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+chrono = "0.4"
+clap = { version = "4", features = ["derive"] }
+cms = "0.2"
+der = { version = "0.7", features = ["derive"] }
+minijinja = { version = "3", features = ["serde"] }
+p256 = "0.13"
+p384 = "0.13"
+p521 = "0.13"
+percent-encoding = "2"
+rsa = "0.9"
+rusqlite = { version = "0.44", features = ["bundled"] }
+rust-embed = { version = "8", features = ["debug-embed", "include-exclude"] }
+rustls-pki-types = "1"
+rustls-webpki = { version = "0.103", default-features = false, features = ["std"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha1 = { version = "0.10", features = ["oid"] }
+sha2 = { version = "0.10", features = ["oid"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["fs"] }
+x509-cert = "0.2"

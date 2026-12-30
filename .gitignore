@@ -1,0 +1,20 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Test output
+.pytest_tmp/
+
+# Downloaded browsers and media tools
+.browsers/
+bin/
+
+# Rust build output
+verifier/target/
