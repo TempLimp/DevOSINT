@@ -2,10 +2,14 @@ import hashlib
 import json
 import struct
 import threading
+from html import unescape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from conftest import rows, run
+from fastapi.testclient import TestClient
+
+from evault import capture_web, web
 
 PAGE = """<!doctype html><title>Evidence é</title>
 <body style="margin:0"><div style="height:3000px">visible text</div>
@@ -134,3 +138,45 @@ def test_failed_capture_leaves_nothing_behind(case, site, path):
 def test_non_web_urls_are_refused(case, url):
     assert run("capture-url", case, url).exit_code == 2
     assert list((case / "artifacts").iterdir()) == []
+
+
+def test_every_capture_command_keeps_the_note_and_tags(case, site, tmp_path):
+    note, file = "ملاحظة <b>1</b>", tmp_path / "clip.bin"
+    file.write_bytes(b"x")
+    sources = {"ingest-file": file, "capture-media": file, "capture-url": f"{site}/page"}
+    for command, source in sources.items():
+        result = run(command, case, source, "--note", note, "--tags", " عاجل, press ,", "--no-tsa")
+        assert result.exit_code == 0, result.output
+
+    manifests = [json.loads(p.read_bytes()) for p in case.glob("artifacts/*/manifest.json")]
+    expected = [(note, ["عاجل", "press"])] * 3
+    assert [(m["metadata"]["note"], m["metadata"]["tags"]) for m in manifests] == expected
+    assert [(r["note"], r["tags"]) for r in rows(case)] == [(note, "عاجل,press")] * 3
+    shown = TestClient(web.create_app(case)).get("/api/case").json()["artifacts"]
+    assert [(a["note"], a["tags"]) for a in shown] == expected
+    assert run("export", case, "--out", tmp_path / "out").exit_code == 0
+    dossier = unescape((tmp_path / "out" / "index.html").read_text("utf-8"))
+    assert (dossier.count(note), dossier.count("عاجل,press")) == (3, 3)
+
+
+@pytest.mark.parametrize(
+    ("chosen", "has_project_folder", "searched"),
+    [("chosen", True, "chosen"), (None, True, ".browsers"), (None, False, "profile")],
+)
+def test_where_the_browser_is_looked_for(
+    case, tmp_path, monkeypatch, chosen, has_project_folder, searched
+):
+    project = tmp_path / ".browsers"
+    if has_project_folder:
+        project.mkdir()
+    monkeypatch.setattr(capture_web, "PROJECT_BROWSERS", project)
+    for name in ("LOCALAPPDATA", "XDG_CACHE_HOME", "HOME"):
+        monkeypatch.setenv(name, str(tmp_path / "profile"))
+    if chosen:
+        monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / chosen))
+    else:
+        monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
+    # None of the folders holds a browser, and Playwright's error names the one it looked in.
+    result = run("capture-url", case, "http://127.0.0.1:1/", "--no-tsa")
+    assert result.exit_code == 1
+    assert str(tmp_path / searched) in result.output

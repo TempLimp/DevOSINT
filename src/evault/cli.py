@@ -139,20 +139,25 @@ def capture_media_command(
 def capture_url(
     case_dir: CaseDir,
     url: Annotated[str, typer.Argument(callback=_web_url)],
+    note: str | None = None,
+    tags: Tags = "",
     timeout: Annotated[
         int, typer.Option(min=1, help="Seconds allowed to load and go network-idle.")
     ] = 30,
     tsa: Tsa = DEFAULT_TSA,
     no_tsa: NoTsa = False,
 ) -> None:
-    """Capture URL (screenshot, MHTML, HAR) into the case as a new hashed artifact."""
+    """Capture URL (screenshot, MHTML, HAR) into the case as a new hashed artifact.
+
+    Uses Chromium from PLAYWRIGHT_BROWSERS_PATH, else ./.browsers, else Playwright's own folder.
+    """
     # Playwright is slow to import, so the other commands skip it.
     from playwright.sync_api import Error
 
     from evault import capture_web
 
     try:
-        folder = capture_web.capture_url(case_dir, url, timeout)
+        folder = capture_web.capture_url(case_dir, url, timeout, note, _split_tags(tags))
     except Error as e:
         typer.echo(f"Capture failed, nothing saved: {e.message}", err=True)
         raise typer.Exit(1)

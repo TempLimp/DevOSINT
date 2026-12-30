@@ -1,17 +1,11 @@
-import os
 import sqlite3
 from contextlib import closing
-from pathlib import Path
 
 import pytest
 import requests
 from typer.testing import CliRunner
 
 from evault.cli import app
-
-LOCAL_BROWSERS = Path(__file__).parent.parent / ".browsers"
-if LOCAL_BROWSERS.is_dir():
-    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(LOCAL_BROWSERS))
 
 
 def run(*args):
