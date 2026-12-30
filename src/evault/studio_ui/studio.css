@@ -1,0 +1,210 @@
+/* On top of the viewer's app.css, which has the colours, top bar and buttons. */
+body {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+.topbar-inner {
+  max-width: none;
+}
+
+.studio {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.panel {
+  flex: 0 0 360px;
+  overflow-y: auto;
+  padding: 1rem;
+  background: var(--surface);
+  border-inline-end: 1px solid var(--border);
+}
+
+#timeline {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+}
+
+/* Each tab is a radio button, its label and its form. The checked one shows its form below. */
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.tabs > input {
+  position: absolute;
+  opacity: 0;
+}
+
+.tabs > form {
+  display: none;
+  order: 1;
+  width: 100%;
+}
+
+.tabs > input:checked + label {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #ffffff;
+}
+
+.tabs > input:focus-visible + label {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tabs > input:checked + label + form,
+#export:popover-open {
+  display: flex;
+}
+
+.fields {
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-top: 0.6rem;
+  font-size: 0.875rem;
+}
+
+.fields label:not(.check) {
+  font-weight: 600;
+}
+
+.fields label:not(.check) input {
+  display: block;
+  width: 100%;
+  margin-top: 0.25rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 400;
+}
+
+.check {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.pick-file {
+  align-self: start;
+}
+
+.btn-main {
+  padding: 0.55rem 1rem;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--accent-hover);
+  color: #ffffff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-main:hover {
+  background: var(--web-ink);
+}
+
+#export {
+  width: min(420px, 90vw);
+  margin: auto;
+  padding: 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+#export::backdrop {
+  background: rgba(15, 23, 42, 0.45);
+}
+
+#export h2,
+#export p {
+  margin: 0;
+}
+
+#message,
+#jobs li {
+  margin: 0 0 0.75rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+#message,
+#jobs li[data-state="failed"] {
+  background: var(--tampered-bg);
+  border-color: var(--tampered-border);
+  color: var(--tampered-ink);
+}
+
+#jobs li[data-state="done"] {
+  background: var(--verified-bg);
+  border-color: var(--verified-border);
+  color: var(--verified-ink);
+}
+
+/* Such as a missing timestamp, which nobody would notice in green. */
+#jobs li[data-state="done"].has-warning {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+#jobs {
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+#jobs p {
+  margin: 0;
+}
+
+.job-state {
+  text-transform: capitalize;
+}
+
+.job-output {
+  margin: 0.4rem 0 0;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  white-space: pre-wrap;
+}
+
+/* Shows the latest progress. Once finished, the whole message is there to read. */
+#jobs li[data-state="running"] .job-output {
+  max-height: 9rem;
+  overflow-y: auto;
+}
+
+.job-output:empty {
+  display: none;
+}
+
+@media (max-width: 800px) {
+  body {
+    height: auto;
+  }
+
+  .studio {
+    flex-direction: column;
+  }
+
+  .panel {
+    flex: none;
+  }
+
+  #timeline {
+    flex: none;
+    height: 100vh;
+  }
+}

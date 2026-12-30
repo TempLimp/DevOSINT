@@ -49,6 +49,31 @@ uv run evault export "D:\cases\port" --out "D:\cases\port.zip"
 The three commands that add evidence all accept `--note`, `--tags`, `--tsa` (another timestamp server) and
 `--no-tsa` (no timestamp, for working offline). Add `--help` to any command for all its options.
 
+## Capture Studio (GUI)
+
+Everything above except `verify` also works in a window, without typing commands:
+
+```powershell
+uv run evault studio
+```
+
+To open a case straight away, add its folder to the command. **New Case…** and **Open Case…** ask for the folder. Below them are
+the forms for a web page, media or a file, next to the same read-only timeline that `evault serve` shows,
+which re-checks every file as it loads. Work runs one job at a time in the background, and the timeline
+refreshes after each. Web pages are captured without network traffic (`--no-har`) unless you untick that box.
+
+To start it from the desktop, without a console window, create a shortcut once:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\create_studio_shortcut.ps1
+```
+
+The shortcut points at this folder, so create it again if you move the folder. End the program with **Quit**,
+because closing the window with **X** leaves it running in the background. Quit lets running jobs finish first.
+Less common options, such as `--timeout`, `--tsa` and `--allow-unverified`, need the terminal.
+
+## Checking a case with `evault-verify.exe`
+
 ### Without a terminal
 
 Drag a case folder, or the folder of an exported dossier, onto `evault-verify.exe`. Or double-click the
@@ -106,6 +131,10 @@ Both programs do all of the following, except where one is named.
 - **Only its own page can control the window of `evault-verify`.** *Open Folder…* and *Quit* check where a
   request comes from, so other websites and forms inside captured pages are refused. The `serve` commands
   do not have these two buttons at all.
+- **Only its own page can make Capture Studio do anything.** Each start creates a new random key that only that
+  page knows. Every request that captures, exports, opens a dialog or quits needs it, and must come from the
+  same address. Without a login, the studio cannot be opened to the network. `evault serve` and
+  `evault-verify` contain none of this and stay read-only.
 - **The viewer loads nothing from the internet.** Its Content Security Policy is `default-src 'self'`, and
   captured files are served with scripts turned off.
 - **Network recordings are optional.** A web capture's `capture.har` may hold cookies and other private data.

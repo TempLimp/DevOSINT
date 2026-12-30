@@ -1,9 +1,10 @@
 """Typer CLI entrypoints."""
 
+import sqlite3
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 import typer
@@ -18,12 +19,13 @@ app = typer.Typer(add_completion=False, no_args_is_help=True)
 def main() -> None:
     """Portable, deterministic evidence vault."""
     # Piped Windows output defaults to a legacy codepage that cannot print every filename.
-    sys.stdout.reconfigure(encoding="utf-8")
+    if sys.stdout:  # pythonw.exe has none.
+        sys.stdout.reconfigure(encoding="utf-8")
 
 
-def _existing_case(case_dir: Path) -> Path:
+def _existing_case(case_dir: Path | None) -> Path | None:
     # sqlite3.connect would silently create an empty case.db.
-    if not crypto.has_file(case_dir.resolve(), "case.db"):
+    if case_dir and not crypto.has_file(case_dir.resolve(), "case.db"):
         raise typer.BadParameter(f"no case.db in {case_dir} (run 'evault init' first)")
     return case_dir
 
@@ -219,6 +221,29 @@ def serve(
     viewer = web.create_app(case_dir, ca_bundle, host)
     typer.echo(f"Viewer: http://{host}:{port} (press Ctrl+C to stop)")
     uvicorn.run(viewer, host=host, port=port)
+
+
+@app.command("studio")
+def studio_command(
+    case_dir: Annotated[Path | None, typer.Argument(callback=_existing_case)] = None,
+    port: Annotated[int, typer.Option(min=0, max=65535, help="0 picks a free port.")] = 0,
+    host: Annotated[
+        Literal["127.0.0.1", "localhost"],
+        typer.Option(help="Only this PC, because anyone who can open the studio can add evidence."),
+    ] = "127.0.0.1",
+    no_browser: Annotated[
+        bool, typer.Option("--no-browser", help="Print the address without opening it.")
+    ] = False,
+) -> None:
+    """Create cases, add evidence and export dossiers in a window, without the terminal."""
+    # FastAPI is slow to import, so the other commands skip it.
+    from evault import studio
+
+    try:
+        studio.run(case_dir, host, port, not no_browser)
+    except (OSError, sqlite3.Error) as e:
+        typer.echo(f"Studio not started: {e}", err=True)
+        raise typer.Exit(1)
 
 
 @app.command()

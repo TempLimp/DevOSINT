@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ case.name if case else "No case open" }} — evault Capture Studio</title>
+  <link rel="icon" type="image/svg+xml" href="/studio/favicon.svg">
+  <link rel="stylesheet" href="/studio/app.css">
+  <link rel="stylesheet" href="/studio/studio.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-group">
+        <img class="brand-logo" src="/studio/favicon.svg" alt="">
+        <h1 class="brand-heading">evault Capture Studio</h1>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" id="new-case" class="btn-topbar">New Case…</button>
+        <button type="button" id="open-case" class="btn-topbar">Open Case…</button>
+        {% if case %}
+        <button type="button" class="btn-topbar" popovertarget="export">Export Dossier…</button>
+        {% endif %}
+        <button type="button" id="quit" class="btn-topbar btn-quiet">Quit</button>
+      </div>
+    </div>
+  </header>
+
+  {% if case %}
+  <form id="export" class="fields" popover aria-label="Export dossier">
+    <h2>Export dossier</h2>
+    <p>Checks the whole case, then packages a copy of it with a printable page.</p>
+    <label class="check"><input type="radio" name="kind" value="zip" checked> ZIP file</label>
+    <label class="check"><input type="radio" name="kind" value="folder"> Folder</label>
+    <label class="check">
+      <input type="checkbox" name="strip_har" value="true">
+      <span>Leave out network recordings (<code>--strip-har</code>). If there are any, the copy then
+        fails <code>evault verify</code>, which reports them as MISSING.</span>
+    </label>
+    <button class="btn-main">Choose Where to Save…</button>
+  </form>
+  {% endif %}
+
+  <main class="studio">
+    <section class="panel" aria-label="Add evidence">
+      <p id="message" role="alert" hidden></p>
+      {% if case %}
+      <div class="tabs">
+        {% for action, label in actions.items() %}
+        <input type="radio" name="tab" id="tab-{{ action }}"{% if loop.first %} checked{% endif %}>
+        <label class="chip-btn" for="tab-{{ action }}">{{ label }}</label>
+        <form class="fields capture">
+          <input type="hidden" name="action" value="{{ action }}">
+          {% if action == "capture-url" %}
+          <label>Web address
+            <input name="source" type="url" pattern="https?://.+" title="Starts with http:// or https://"
+              placeholder="https://…" dir="auto" required>
+          </label>
+          {% else %}
+          <label>{% if action == "capture-media" %}Web address or file{% else %}File{% endif %}
+            <input name="source" dir="auto" required>
+          </label>
+          <button type="button" class="chip-btn pick-file">Choose File…</button>
+          {% endif %}
+          <label>Note <input name="note" dir="auto"></label>
+          <label>Tags, separated by commas <input name="tags" dir="auto"></label>
+          {% if action == "capture-url" %}
+          <label class="check">
+            <input type="checkbox" name="no_har" value="true" checked>
+            <span>Do not record network traffic (<code>--no-har</code>), which may hold cookies and
+              other private data</span>
+          </label>
+          {% endif %}
+          <label class="check">
+            <input type="checkbox" name="no_tsa" value="true">
+            <span>Skip the trusted timestamp (<code>--no-tsa</code>), for working offline</span>
+          </label>
+          <button class="btn-main">{{ label }}</button>
+        </form>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p>Make a new case or open an existing one to start adding evidence.</p>
+      {% endif %}
+      <ul id="jobs" data-ids="{{ jobs | join(' ') }}"></ul>
+      <template id="job">
+        <li>
+          <p role="status"><strong class="job-state"></strong> <bdi class="job-title"></bdi></p>
+          <pre class="job-output" dir="auto" tabindex="0" aria-label="Messages"></pre>
+        </li>
+      </template>
+    </section>
+    {% if case %}
+    <iframe id="timeline" src="/" title="Timeline of the case"></iframe>
+    {% endif %}
+  </main>
+
+  <script src="/studio/studio.js" data-token="{{ token }}"></script>
+</body>
+</html>
