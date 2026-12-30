@@ -101,6 +101,8 @@ Both programs do all of the following, except where one is named.
   as `TAMPERED`, left out of exports, and answered with 404 by the viewer.
 - **The viewer cannot change the case.** It opens `case.db` with `?mode=ro` and `PRAGMA query_only` (in Rust,
   `SQLITE_OPEN_READ_ONLY`). It has no login, so it only answers this PC unless you change `--host`.
+- **Websites cannot read a case through your browser (DNS rebinding).** The viewer answers 421 unless the
+  `Host` header names exactly the address and port it was reached at, `localhost`, or your `--host`.
 - **Only its own page can control the window of `evault-verify`.** *Open Folder…* and *Quit* check where a
   request comes from, so other websites and forms inside captured pages are refused. The `serve` commands
   do not have these two buttons at all.

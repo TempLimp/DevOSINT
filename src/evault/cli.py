@@ -216,7 +216,7 @@ def serve(
 
     from evault import web
 
-    viewer = web.create_app(case_dir, ca_bundle)
+    viewer = web.create_app(case_dir, ca_bundle, host)
     typer.echo(f"Viewer: http://{host}:{port} (press Ctrl+C to stop)")
     uvicorn.run(viewer, host=host, port=port)
 

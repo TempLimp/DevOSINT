@@ -176,10 +176,16 @@ impl Server {
 
     /// Return the head and body of the reply. The path is sent exactly as given.
     fn get(&self, path: &str, header: &str) -> (String, Vec<u8>) {
+        let host = format!("Host: 127.0.0.1:{}\r\n", self.port);
+        self.get_as(path, &(host + header))
+    }
+
+    /// The same, with nothing but the given headers.
+    fn get_as(&self, path: &str, headers: &str) -> (String, Vec<u8>) {
         let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
         write!(
             stream,
-            "GET {path} HTTP/1.1\r\nHost: x\r\n{header}Connection: close\r\n\r\n"
+            "GET {path} HTTP/1.1\r\n{headers}Connection: close\r\n\r\n"
         )
         .unwrap();
         let mut reply = Vec::new();
@@ -467,6 +473,41 @@ fn wrong_use_is_refused_and_creates_nothing() {
         Some(1),
         "case.db without a table"
     );
+}
+
+#[test]
+fn requests_for_another_host_name_are_refused() {
+    let case = folder("host").join("case");
+    assert!(uv_run(&["evault", "init", str(&case)]).status.success());
+    let server = Server::start(&case, Path::new(&format!("{CRATE}/cacert.pem")));
+    let port = server.port;
+    let status = |path: &str, headers: &str| server.get_as(path, headers).0[9..12].to_owned();
+
+    for name in ["127.0.0.1", "localhost", "LocalHost"] {
+        let host = format!("Host: {name}:{port}\r\n");
+        assert_eq!(status("/", &host), "200", "{host}");
+        assert_eq!(status("/api/case", &host), "200", "{host}");
+    }
+    for host in [
+        format!("Host: attacker.example:{port}\r\n"),
+        format!("Host: localhost.attacker.example:{port}\r\n"),
+        format!("Host: 127.0.0.1.attacker.example:{port}\r\n"),
+        format!("Host: 192.168.1.5:{port}\r\n"),
+        format!("Host: 127.0.0.1:{}\r\n", u32::from(port) + 1),
+        "Host: 127.0.0.1\r\n".into(),
+        "Host: \r\n".into(),
+        String::new(),
+    ] {
+        for path in [
+            "/",
+            "/api/case",
+            "/static/app.js",
+            "/artifacts/x/files/y",
+            "/none",
+        ] {
+            assert_eq!(status(path, &host), "421", "{path} {host}");
+        }
+    }
 }
 
 #[test]

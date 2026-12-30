@@ -1,15 +1,19 @@
 import hashlib
 import os
 import re
+import socket
 import sqlite3
 import struct
+import time
 import zlib
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Thread
 from unittest.mock import patch
 
 import pytest
+import uvicorn
 from conftest import run
 from fastapi.testclient import TestClient
 from test_timestamp import LocalTsa
@@ -202,6 +206,61 @@ def test_serve_cli_rejects_invalid_ca_bundle(case, tmp_path):
     assert result.exit_code == 2
     assert "Invalid value for '--ca-bundle': Unable to load PEM file" in result.output
     mock_run.assert_not_called()
+
+
+def test_requests_for_another_host_name_are_refused(case):
+    # A real server, because the check relies on the address uvicorn reports for each connection.
+    server = uvicorn.Server(uvicorn.Config(web.create_app(case), port=0, log_level="error"))
+    thread = Thread(target=server.run)
+    thread.start()
+    try:
+        while not server.started:
+            assert thread.is_alive()
+            time.sleep(0.01)
+        port = server.servers[0].sockets[0].getsockname()[1]
+
+        def status(path: str, host: str | None) -> int:
+            # HTTP/1.0 may leave the header out.
+            head = f"HTTP/1.1\r\nHost: {host}" if host is not None else "HTTP/1.0"
+            with socket.create_connection(("127.0.0.1", port), timeout=10) as connection:
+                connection.sendall(f"GET {path} {head}\r\nConnection: close\r\n\r\n".encode())
+                return int(connection.makefile("rb").readline().split()[1])
+
+        for host in (f"127.0.0.1:{port}", f"localhost:{port}", f"LocalHost:{port}"):
+            assert status("/", host) == status("/api/case", host) == 200, host
+        for host in (
+            f"attacker.example:{port}",
+            f"localhost.attacker.example:{port}",
+            f"127.0.0.1.attacker.example:{port}",
+            f"192.168.1.5:{port}",
+            f"127.0.0.1:{port + 1}",
+            "127.0.0.1",
+            "",
+            None,
+        ):
+            for path in ("/", "/api/case", "/static/app.js", "/artifacts/x/files/y", "/none"):
+                assert status(path, host) == 421, (path, host)
+    finally:
+        server.should_exit = True
+        thread.join()
+
+
+def test_own_addresses_on_a_network(case):
+    own = web._is_own_address
+    # Started with --host MyPC, and reached at this PC's address in the network.
+    for sent in ("192.168.1.5:8765", "mypc:8765", "MyPC:8765"):
+        assert own(sent, "192.168.1.5", 8765, "MyPC"), sent
+    for sent in ("localhost:8765", "127.0.0.1:8765", "192.168.1.6:8765", "mypc", "mypc.example:8765"):
+        assert not own(sent, "192.168.1.5", 8765, "MyPC"), sent
+    # Browsers leave out port 80, and put IPv6 addresses in brackets.
+    for sent in ("[::1]", "[::1]:80", "localhost"):
+        assert own(sent, "::1", 80, "::1"), sent
+    assert not own("[::1]:8765", "::1", 80, "::1")
+
+    with patch("uvicorn.run") as mock_run:
+        assert run("serve", case, "--host", "MyPC").exit_code == 0
+    client = TestClient(mock_run.call_args.args[0], base_url="http://192.168.1.5:8765")
+    assert client.get("/api/case", headers={"Host": "mypc:8765"}).status_code == 200
 
 
 def test_viewer_and_verify_report_the_same_problems(case, tmp_path):

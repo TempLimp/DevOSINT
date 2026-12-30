@@ -14,8 +14,9 @@ from urllib.parse import quote
 
 from cryptography import x509
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.templating import Jinja2Templates
+from starlette.datastructures import Headers
 
 from evault import crypto
 
@@ -1028,8 +1029,34 @@ def _filter_artifacts(
     return result
 
 
-def create_app(case_dir: Path, ca_bundle: Path | None = None) -> FastAPI:
-    """Create the read-only FastAPI viewer application for case_dir."""
+def _is_own_address(sent: str, address: str, port: int, host: str) -> bool:
+    """Whether a Host header names the address that the browser reached, or the --host name."""
+    if port == 80 and not sent.endswith(":80"):
+        sent += ":80"  # Browsers leave it out.
+    names = {f"[{address}]" if ":" in address else address, host.lower()}
+    if address == "::1" or address.startswith("127."):
+        names.add("localhost")
+    return sent.lower() in {f"{name}:{port}" for name in names}
+
+
+def _own_address_only(app, host: str):
+    """Refuse other host names: a website can point its own at this PC (DNS rebinding) and read the case."""
+
+    async def guard(scope, receive, send):
+        answer = app
+        if scope["type"] == "http" and not _is_own_address(
+            Headers(scope=scope).get("host", ""), *scope["server"], host
+        ):
+            answer = PlainTextResponse("This is not the address of the viewer", 421)
+        await answer(scope, receive, send)
+
+    return guard
+
+
+def create_app(
+    case_dir: Path, ca_bundle: Path | None = None, host: str = "127.0.0.1"
+) -> FastAPI:
+    """Create the read-only FastAPI viewer application for case_dir, to be served on host."""
     resolved_case = case_dir.resolve()
     if not (resolved_case / "case.db").is_file():
         raise FileNotFoundError(f"no case.db in {case_dir}")
@@ -1042,6 +1069,7 @@ def create_app(case_dir: Path, ca_bundle: Path | None = None) -> FastAPI:
         redoc_url=None,
         openapi_url=None,
     )
+    app.add_middleware(_own_address_only, host=host)
 
     @app.get("/", response_class=HTMLResponse)
     def timeline_page(

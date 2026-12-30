@@ -2,16 +2,20 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
+use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf, absolute};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::Router;
+use axum::extract::connect_info::{ConnectInfo, Connected};
 use axum::extract::{Path as UrlPath, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{Html, IntoResponse, Json, Response};
 use axum::routing::{get, post};
+use axum::serve::IncomingStream;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use minijinja::Environment;
 use minijinja::value::Serde;
@@ -842,13 +846,15 @@ struct Viewer {
     case_dir: Mutex<PathBuf>,
     roots: Roots,
     pages: Environment<'static>,
+    /// The --host it was started with.
+    host: String,
     /// Address of the page if it has a window of its own, which can switch the case and quit.
     window: Option<String>,
     quit: Notify,
 }
 
 impl Viewer {
-    fn new(case_dir: &Path, roots: Roots, window: Option<String>) -> Result<Self> {
+    fn new(case_dir: &Path, host: &str, roots: Roots, window: Option<String>) -> Result<Self> {
         let template =
             Assets::get("templates/index.html").context("the page template is missing")?;
         let mut pages = Environment::new();
@@ -857,6 +863,7 @@ impl Viewer {
             case_dir: Mutex::new(absolute(case_dir)?),
             roots,
             pages,
+            host: host.to_owned(),
             window,
             quit: Notify::new(),
         })
@@ -1027,6 +1034,44 @@ async fn shutdown(State(viewer): State<Arc<Viewer>>, headers: HeaderMap) -> Stat
     StatusCode::NO_CONTENT
 }
 
+/// The address of this PC that a browser reached.
+#[derive(Clone)]
+struct Reached(Option<SocketAddr>);
+
+impl Connected<IncomingStream<'_, TcpListener>> for Reached {
+    fn connect_info(stream: IncomingStream<'_, TcpListener>) -> Self {
+        let address = stream.io().local_addr().ok();
+        Self(address.map(|a| SocketAddr::new(a.ip().to_canonical(), a.port())))
+    }
+}
+
+/// Whether a Host header names the address that the browser reached, or the --host name.
+fn is_own_address(sent: &str, reached: SocketAddr, host: &str) -> bool {
+    let (mut sent, port) = (sent.to_lowercase(), reached.port());
+    if port == 80 && !sent.ends_with(":80") {
+        sent += ":80"; // Browsers leave it out.
+    }
+    sent == reached.to_string()
+        || sent == format!("{}:{port}", host.to_lowercase())
+        || reached.ip().is_loopback() && sent == format!("localhost:{port}")
+}
+
+/// Refuse other host names: a website can point its own at this PC (DNS rebinding) and read the case.
+async fn own_address_only(
+    State(viewer): State<Arc<Viewer>>,
+    ConnectInfo(Reached(reached)): ConnectInfo<Reached>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let sent = request.headers().get(header::HOST);
+    let sent = sent.and_then(|h| h.to_str().ok()).unwrap_or_default();
+    if reached.is_some_and(|reached| is_own_address(sent, reached, &viewer.host)) {
+        return next.run(request).await;
+    }
+    let refusal = "This is not the address of the viewer";
+    (StatusCode::MISDIRECTED_REQUEST, refusal).into_response()
+}
+
 fn router(viewer: Arc<Viewer>) -> Router {
     let mut app = Router::new()
         .route("/", get(timeline_page))
@@ -1042,7 +1087,8 @@ fn router(viewer: Arc<Viewer>) -> Router {
             .route("/api/switch-case", post(switch_case))
             .route("/api/shutdown", post(shutdown));
     }
-    app.with_state(viewer)
+    app.layer(from_fn_with_state(viewer.clone(), own_address_only))
+        .with_state(viewer)
 }
 
 async fn run(listener: TcpListener, viewer: Arc<Viewer>) -> Result<()> {
@@ -1051,8 +1097,9 @@ async fn run(listener: TcpListener, viewer: Arc<Viewer>) -> Result<()> {
         // Time to send the answer. axum's graceful shutdown could wait for a paused video forever.
         tokio::time::sleep(Duration::from_millis(500)).await;
     };
+    let app = router(viewer.clone()).into_make_service_with_connect_info::<Reached>();
     tokio::select! {
-        stopped = axum::serve(listener, router(viewer.clone())).into_future() => stopped?,
+        stopped = axum::serve(listener, app).into_future() => stopped?,
         () = quit => {}
     }
     Ok(())
@@ -1066,7 +1113,7 @@ pub fn serve(case_dir: &Path, host: &str, port: u16, roots: Roots, own_window: b
             .await
             .with_context(|| format!("cannot listen on {host}:{port}"))?;
         let url = format!("http://{}", listener.local_addr()?);
-        let viewer = Viewer::new(case_dir, roots, own_window.then(|| url.clone()))?;
+        let viewer = Viewer::new(case_dir, host, roots, own_window.then(|| url.clone()))?;
         if own_window {
             gui::open_window(&url)?;
         } else {
@@ -1102,13 +1149,18 @@ mod tests {
 
     fn viewer(case: &Path, window: Option<&str>) -> Arc<Viewer> {
         let roots = Roots::load(None).unwrap();
-        Arc::new(Viewer::new(case, roots, window.map(str::to_owned)).unwrap())
+        Arc::new(Viewer::new(case, "127.0.0.1", roots, window.map(str::to_owned)).unwrap())
     }
 
     /// Return the status and body of the answer to a request with these headers.
     async fn ask(viewer: &Arc<Viewer>, what: &str, headers: &[(&str, &str)]) -> (u16, String) {
         let (method, path) = what.split_once(' ').unwrap();
-        let mut request = Request::builder().method(method).uri(path);
+        let reached = Reached(Some("127.0.0.1:80".parse().unwrap()));
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", "127.0.0.1")
+            .extension(ConnectInfo(reached));
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
@@ -1117,6 +1169,29 @@ mod tests {
         let status = answer.status().as_u16();
         let body = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
         (status, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    #[test]
+    fn own_addresses_on_a_network() {
+        let own = |sent, reached: &str, host| is_own_address(sent, reached.parse().unwrap(), host);
+        // Started with --host MyPC, and reached at this PC's address in the network.
+        for sent in ["192.168.1.5:8765", "mypc:8765", "MyPC:8765"] {
+            assert!(own(sent, "192.168.1.5:8765", "MyPC"), "{sent}");
+        }
+        for sent in [
+            "localhost:8765",
+            "127.0.0.1:8765",
+            "192.168.1.6:8765",
+            "mypc",
+            "mypc.example:8765",
+        ] {
+            assert!(!own(sent, "192.168.1.5:8765", "MyPC"), "{sent}");
+        }
+        // Browsers leave out port 80, and put IPv6 addresses in brackets.
+        for sent in ["[::1]", "[::1]:80", "localhost"] {
+            assert!(own(sent, "[::1]:80", "::1"), "{sent}");
+        }
+        assert!(!own("[::1]:8765", "[::1]:80", "::1"));
     }
 
     #[tokio::test]
