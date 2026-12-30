@@ -3,25 +3,29 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Component, Path, PathBuf, absolute};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::Router;
 use axum::extract::{Path as UrlPath, Query, Request, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{Html, IntoResponse, Json, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use minijinja::Environment;
 use minijinja::value::Serde;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use rust_embed::Embed;
 use serde_json::{Value, json};
+use tokio::net::TcpListener;
+use tokio::sync::Notify;
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
 use crate::case::{self, MANIFEST, Row, TSR, Verdict};
 use crate::exif;
+use crate::gui;
 use crate::timestamp::Roots;
 
 #[derive(Embed)]
@@ -819,10 +823,61 @@ fn filter(data: &mut Value, filters: &Filters) -> Vec<Value> {
     records
 }
 
+/// What the window shows for a case it cannot read, since only its page can switch case or quit.
+const UNREADABLE: &str = r#"<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>evault</title>
+<link rel="stylesheet" href="/static/app.css">
+<main class="container empty-state">
+  <h2>Could not read the case</h2>
+  <p>Its case.db is missing, damaged or in use.</p>
+  <button type="button" id="open-folder-btn" class="chip-btn">Open Folder…</button>
+  <button type="button" id="quit-btn" class="chip-btn">Quit</button>
+</main>
+<script src="/static/app.js"></script>
+"#;
+
 struct Viewer {
-    case_dir: PathBuf,
+    case_dir: Mutex<PathBuf>,
     roots: Roots,
     pages: Environment<'static>,
+    /// Address of the page if it has a window of its own, which can switch the case and quit.
+    window: Option<String>,
+    quit: Notify,
+}
+
+impl Viewer {
+    fn new(case_dir: &Path, roots: Roots, window: Option<String>) -> Result<Self> {
+        let template =
+            Assets::get("templates/index.html").context("the page template is missing")?;
+        let mut pages = Environment::new();
+        pages.add_template_owned("index.html", String::from_utf8(template.data.into_owned())?)?;
+        Ok(Self {
+            case_dir: Mutex::new(absolute(case_dir)?),
+            roots,
+            pages,
+            window,
+            quit: Notify::new(),
+        })
+    }
+
+    fn case_dir(&self) -> PathBuf {
+        self.case_dir.lock().unwrap().clone()
+    }
+
+    fn switch(&self, case_dir: PathBuf) -> Result<(), String> {
+        case::check_case(&case_dir)?;
+        *self.case_dir.lock().unwrap() = case_dir;
+        Ok(())
+    }
+
+    /// Whether a request comes from the script of the viewer's own page. Other websites have
+    /// another origin, and a form in an evidence file cannot send the extra header.
+    fn sent(&self, headers: &HeaderMap) -> bool {
+        let origin = headers.get(header::ORIGIN).and_then(|o| o.to_str().ok());
+        origin.is_some() && origin == self.window.as_deref() && headers.contains_key("x-evault")
+    }
 }
 
 struct Failure(anyhow::Error);
@@ -845,7 +900,7 @@ const NOSNIFF: (header::HeaderName, &str) = (header::X_CONTENT_TYPE_OPTIONS, "no
 async fn load(viewer: &Arc<Viewer>, filters: &Filters) -> Result<(Value, Vec<Value>)> {
     let viewer = viewer.clone();
     let mut data =
-        tokio::task::spawn_blocking(move || build_case_data(&viewer.case_dir, &viewer.roots))
+        tokio::task::spawn_blocking(move || build_case_data(&viewer.case_dir(), &viewer.roots))
             .await??;
     let shown = filter(&mut data, filters);
     Ok((data, shown))
@@ -855,7 +910,14 @@ async fn timeline_page(
     State(viewer): State<Arc<Viewer>>,
     Query(filters): Query<Filters>,
 ) -> Result<Response, Failure> {
-    let (case, artifacts) = load(&viewer, &filters).await?;
+    let policy = (header::CONTENT_SECURITY_POLICY, VIEWER_CSP);
+    let (case, artifacts) = match load(&viewer, &filters).await {
+        Err(_) if viewer.window.is_some() => {
+            let status = StatusCode::INTERNAL_SERVER_ERROR;
+            return Ok((status, [NOSNIFF, policy], Html(UNREADABLE)).into_response());
+        }
+        loaded => loaded?,
+    };
     let filtered = ["tag", "q", "type"]
         .iter()
         .any(|k| filters.get(*k).is_some_and(|v| !v.is_empty()));
@@ -867,12 +929,9 @@ async fn timeline_page(
             "artifacts": artifacts,
             "query_filter": filters.get("q"),
             "server_filtered": filtered,
+            "own_window": viewer.window.is_some(),
         })))?;
-    Ok((
-        [NOSNIFF, (header::CONTENT_SECURITY_POLICY, VIEWER_CSP)],
-        Html(html),
-    )
-        .into_response())
+    Ok(([NOSNIFF, policy], Html(html)).into_response())
 }
 
 async fn case_api(
@@ -921,7 +980,7 @@ async fn artifact_file(
     UrlPath((id, file)): UrlPath<(String, String)>,
     request: Request,
 ) -> Response {
-    let Some(target) = locate(&viewer.case_dir, &id, &file) else {
+    let Some(target) = locate(&viewer.case_dir(), &id, &file) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     // ServeFile streams the file and answers Range requests, which video seeking needs.
@@ -937,18 +996,39 @@ async fn artifact_file(
     response
 }
 
-/// Serve the viewer until the program is stopped.
-#[tokio::main]
-pub async fn serve(case_dir: &Path, host: &str, port: u16, roots: Roots) -> Result<()> {
-    let template = Assets::get("templates/index.html").context("the page template is missing")?;
-    let mut pages = Environment::new();
-    pages.add_template_owned("index.html", String::from_utf8(template.data.into_owned())?)?;
-    let viewer = Viewer {
-        case_dir: absolute(case_dir)?,
-        roots,
-        pages,
-    };
-    let app = Router::new()
+/// Let the user choose another case. The page reloads if the answer is 200.
+async fn switch_case(
+    State(viewer): State<Arc<Viewer>>,
+    headers: HeaderMap,
+) -> Result<StatusCode, Failure> {
+    if !viewer.sent(&headers) {
+        return Ok(StatusCode::FORBIDDEN);
+    }
+    let switched = tokio::task::spawn_blocking(move || {
+        let dialog = gui::folder_dialog().set_parent(&gui::ClickedWindow);
+        let Some(case_dir) = dialog.pick_folder() else {
+            return StatusCode::NO_CONTENT;
+        };
+        if let Err(problem) = viewer.switch(case_dir) {
+            let dialog = gui::error_dialog(&problem).set_parent(&gui::ClickedWindow);
+            dialog.show();
+            return StatusCode::UNPROCESSABLE_ENTITY;
+        }
+        StatusCode::OK
+    });
+    Ok(switched.await?)
+}
+
+async fn shutdown(State(viewer): State<Arc<Viewer>>, headers: HeaderMap) -> StatusCode {
+    if !viewer.sent(&headers) {
+        return StatusCode::FORBIDDEN;
+    }
+    viewer.quit.notify_one();
+    StatusCode::NO_CONTENT
+}
+
+fn router(viewer: Arc<Viewer>) -> Router {
+    let mut app = Router::new()
         .route("/", get(timeline_page))
         .route("/api/case", get(case_api))
         .route("/static/{name}", get(static_asset))
@@ -956,12 +1036,172 @@ pub async fn serve(case_dir: &Path, host: &str, port: u16, roots: Roots) -> Resu
             "/favicon.ico",
             get(|| static_asset(UrlPath("favicon.svg".into()))),
         )
-        .route("/artifacts/{id}/files/{*path}", get(artifact_file))
-        .with_state(Arc::new(viewer));
-    let listener = tokio::net::TcpListener::bind((host, port))
-        .await
-        .with_context(|| format!("cannot listen on {host}:{port}"))?;
-    println!("Viewer: http://{host}:{port} (press Ctrl+C to stop)");
-    axum::serve(listener, app).await?;
+        .route("/artifacts/{id}/files/{*path}", get(artifact_file));
+    if viewer.window.is_some() {
+        app = app
+            .route("/api/switch-case", post(switch_case))
+            .route("/api/shutdown", post(shutdown));
+    }
+    app.with_state(viewer)
+}
+
+async fn run(listener: TcpListener, viewer: Arc<Viewer>) -> Result<()> {
+    let quit = async {
+        viewer.quit.notified().await;
+        // Time to send the answer. axum's graceful shutdown could wait for a paused video forever.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    tokio::select! {
+        stopped = axum::serve(listener, router(viewer.clone())).into_future() => stopped?,
+        () = quit => {}
+    }
     Ok(())
+}
+
+/// Serve the viewer until the program is stopped or, in a window of its own, until the user quits.
+pub fn serve(case_dir: &Path, host: &str, port: u16, roots: Roots, own_window: bool) -> Result<()> {
+    let runtime = tokio::runtime::Runtime::new()?;
+    let result = runtime.block_on(async {
+        let listener = TcpListener::bind((host, port))
+            .await
+            .with_context(|| format!("cannot listen on {host}:{port}"))?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let viewer = Viewer::new(case_dir, roots, own_window.then(|| url.clone()))?;
+        if own_window {
+            gui::open_window(&url)?;
+        } else {
+            println!("Viewer: http://{host}:{port} (press Ctrl+C to stop)");
+        }
+        run(listener, Arc::new(viewer)).await
+    });
+    // Quitting must not wait until a large case has been checked.
+    runtime.shutdown_background();
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::{Body, to_bytes};
+
+    use super::*;
+
+    /// A folder with a case.db that has no artifacts, inside verifier/target.
+    fn empty_case(name: &str) -> PathBuf {
+        let case = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/tmp/unit")
+            .join(name);
+        let _ = fs::remove_dir_all(&case);
+        fs::create_dir_all(&case).unwrap();
+        let columns = "id, created_utc, filename, source_url, note, tags, manifest_sha256";
+        rusqlite::Connection::open(case.join("case.db"))
+            .unwrap()
+            .execute_batch(&format!("CREATE TABLE artifacts ({columns})"))
+            .unwrap();
+        case
+    }
+
+    fn viewer(case: &Path, window: Option<&str>) -> Arc<Viewer> {
+        let roots = Roots::load(None).unwrap();
+        Arc::new(Viewer::new(case, roots, window.map(str::to_owned)).unwrap())
+    }
+
+    /// Return the status and body of the answer to a request with these headers.
+    async fn ask(viewer: &Arc<Viewer>, what: &str, headers: &[(&str, &str)]) -> (u16, String) {
+        let (method, path) = what.split_once(' ').unwrap();
+        let mut request = Request::builder().method(method).uri(path);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let request = request.body(Body::empty()).unwrap();
+        let answer = router(viewer.clone()).oneshot(request).await.unwrap();
+        let status = answer.status().as_u16();
+        let body = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+        (status, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn windows_get_free_ports_and_only_their_own_page_can_quit() {
+        let case = empty_case("quit");
+        let mut servers = Vec::new();
+        for _ in 0..2 {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let viewer = viewer(&case, Some(&format!("http://{address}")));
+            servers.push((address, viewer.clone(), tokio::spawn(run(listener, viewer))));
+        }
+        assert_ne!(servers[0].0.port(), 0);
+        assert_ne!(servers[0].0, servers[1].0);
+
+        for (address, viewer, server) in servers {
+            let own = format!("http://{address}");
+            for path in ["POST /api/shutdown", "POST /api/switch-case"] {
+                for headers in [
+                    &[("x-evault", "1")][..],
+                    &[("x-evault", "1"), ("origin", "https://evil.example")],
+                    &[("origin", own.as_str())], // A form in an evidence file.
+                ] {
+                    assert_eq!(
+                        ask(&viewer, path, headers).await.0,
+                        403,
+                        "{path} {headers:?}"
+                    );
+                }
+            }
+            assert_eq!(ask(&viewer, "GET /api/shutdown", &[]).await.0, 405);
+            assert!(!server.is_finished());
+
+            // A connection that never ends must not keep the program running.
+            let _open = tokio::net::TcpStream::connect(address).await.unwrap();
+            let headers = [("origin", own.as_str()), ("x-evault", "1")];
+            assert_eq!(ask(&viewer, "POST /api/shutdown", &headers).await.0, 204);
+            let stopped = tokio::time::timeout(Duration::from_secs(10), server).await;
+            stopped.unwrap().unwrap().unwrap();
+            assert!(
+                TcpListener::bind(address).await.is_ok(),
+                "the port is free again"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_window_of_its_own_can_switch_case_and_quit() {
+        let case = empty_case("buttons");
+        let (window, served) = (
+            viewer(&case, Some("http://127.0.0.1:1")),
+            viewer(&case, None),
+        );
+        for button in ["open-folder-btn", "quit-btn"] {
+            assert!(ask(&window, "GET /", &[]).await.1.contains(button));
+            assert!(!ask(&served, "GET /", &[]).await.1.contains(button));
+        }
+        for path in ["POST /api/shutdown", "POST /api/switch-case"] {
+            assert_eq!(ask(&served, path, &[("x-evault", "1")]).await.0, 404);
+        }
+
+        fs::write(case.join("case.db"), "damaged").unwrap();
+        let (status, page) = ask(&window, "GET /", &[]).await;
+        assert!(status == 500 && page.contains("quit-btn") && page.contains("open-folder-btn"));
+        let (status, page) = ask(&served, "GET /", &[]).await;
+        assert_eq!((status, page.as_str()), (500, "Could not read the case"));
+    }
+
+    #[tokio::test]
+    async fn switching_keeps_the_current_case_if_the_new_folder_is_not_one() {
+        let (old, new) = (empty_case("old"), empty_case("new"));
+        let viewer = viewer(&old, Some("http://127.0.0.1:1"));
+        let not_a_case = old.join("artifacts");
+        fs::create_dir(&not_a_case).unwrap();
+        assert!(
+            viewer
+                .switch(not_a_case)
+                .unwrap_err()
+                .starts_with("no case.db in ")
+        );
+        assert_eq!(viewer.case_dir(), old);
+
+        viewer.switch(new.clone()).unwrap();
+        let shown: Value =
+            serde_json::from_str(&ask(&viewer, "GET /api/case", &[]).await.1).unwrap();
+        assert_eq!(shown["case_path"], new.to_str().unwrap());
+    }
 }

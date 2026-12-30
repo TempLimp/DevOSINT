@@ -262,6 +262,15 @@ def test_offline_zero_external_cdns_and_local_static_assets(case):
         assert "http://" not in cleaned
 
 
+def test_controls_of_the_rust_window_are_neither_shown_nor_served(case):
+    client = TestClient(web.create_app(case))
+    page = client.get("/").text
+    assert "reverify-btn" in page
+    assert "open-folder-btn" not in page and "quit-btn" not in page
+    for path in ("/api/switch-case", "/api/shutdown"):
+        assert client.post(path, headers={"X-Evault": "1"}).status_code == 404
+
+
 def test_chronological_timeline_types_exif_rtl_and_filters(case, tmp_path):
     # Insert out of chronological order to verify timeline sorts oldest -> newest.
     doc_path = tmp_path / "تقرير.txt"

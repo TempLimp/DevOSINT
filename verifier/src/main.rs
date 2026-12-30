@@ -2,6 +2,7 @@
 
 mod case;
 mod exif;
+mod gui;
 mod timestamp;
 mod web;
 
@@ -9,14 +10,22 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::Result;
-use clap::Parser;
+use clap::{Parser, Subcommand};
 
 use case::Problems;
 use timestamp::Roots;
 
 #[derive(Parser)]
-#[command(version, about)]
-enum Cli {
+#[command(version, about, args_conflicts_with_subcommands = true)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+    /// Case to show in a window of its own. Without one, the program asks for a folder.
+    case_dir: Option<PathBuf>,
+}
+
+#[derive(Subcommand)]
+enum Command {
     /// Re-hash every artifact and check timestamps, offline.
     Verify {
         #[arg(value_parser = existing_case)]
@@ -41,12 +50,7 @@ enum Cli {
 }
 
 fn existing_case(path: &str) -> Result<PathBuf, String> {
-    let case_dir = PathBuf::from(path);
-    let database = case_dir.join("case.db");
-    if case::is_link(&database) || !database.is_file() {
-        return Err(format!("no case.db in {path}"));
-    }
-    Ok(case_dir)
+    case::check_case(Path::new(path)).map(|()| path.into())
 }
 
 fn pem_bundle(path: &str) -> Result<Roots, String> {
@@ -90,19 +94,44 @@ fn verify(case_dir: &Path, roots: &Roots) -> Result<ExitCode> {
 
 fn main() -> Result<ExitCode> {
     let or_mozilla = |bundle: Option<Roots>| bundle.map_or_else(|| Roots::load(None), Ok);
-    match Cli::parse() {
-        Cli::Verify {
+    let cli = Cli::parse();
+    match cli.command {
+        None => Ok(gui::run(cli.case_dir)),
+        Some(Command::Verify {
             case_dir,
             ca_bundle,
-        } => verify(&case_dir, &or_mozilla(ca_bundle)?),
-        Cli::Serve {
+        }) => verify(&case_dir, &or_mozilla(ca_bundle)?),
+        Some(Command::Serve {
             case_dir,
             port,
             host,
             ca_bundle,
-        } => {
-            web::serve(&case_dir, &host, port, or_mozilla(ca_bundle)?)?;
+        }) => {
+            web::serve(&case_dir, &host, port, or_mozilla(ca_bundle)?, false)?;
             Ok(ExitCode::SUCCESS)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dragged_folder_opens_the_window_and_commands_stay_commands() {
+        let parse = |args: &[&str]| Cli::try_parse_from([&["evault-verify"], args].concat());
+
+        let double_click = parse(&[]).unwrap();
+        assert!(double_click.command.is_none() && double_click.case_dir.is_none());
+        let dragged = parse(&[r"D:\cases\قضية 7"]).unwrap();
+        assert!(dragged.command.is_none());
+        assert_eq!(dragged.case_dir.unwrap(), Path::new(r"D:\cases\قضية 7"));
+
+        for command in ["verify", "serve"] {
+            assert!(parse(&[command]).is_err(), "{command} needs a folder");
+            let error = parse(&[command, "no such case"]).err().unwrap().to_string();
+            assert!(error.contains("no case.db in no such case"), "{error}");
+        }
+        assert!(parse(&["one folder", "another folder"]).is_err());
     }
 }

@@ -13,10 +13,13 @@ clap = { version = "4", features = ["derive"] }
 cms = "0.2"
 der = { version = "0.7", features = ["derive"] }
 minijinja = { version = "3", features = ["serde"] }
+open = { version = "5", features = ["shellexecute-on-windows"] }
 p256 = "0.13"
 p384 = "0.13"
 p521 = "0.13"
 percent-encoding = "2"
+raw-window-handle = "0.6"
+rfd = "0.18"
 rsa = "0.9"
 rusqlite = { version = "0.44", features = ["bundled"] }
 rust-embed = { version = "8", features = ["debug-embed", "include-exclude"] }
@@ -25,7 +28,7 @@ rustls-webpki = { version = "0.103", default-features = false, features = ["std"
 serde_json = { version = "1", features = ["preserve_order"] }
 sha1 = { version = "0.10", features = ["oid"] }
 sha2 = { version = "0.10", features = ["oid"] }
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["fs"] }
 x509-cert = "0.2"

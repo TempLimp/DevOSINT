@@ -49,11 +49,26 @@ uv run evault export "D:\cases\port" --out "D:\cases\port.zip"
 The three commands that add evidence all accept `--note`, `--tags`, `--tsa` (another timestamp server) and
 `--no-tsa` (no timestamp, for working offline). Add `--help` to any command for all its options.
 
-`evault-verify.exe` has the same `verify` and `serve` commands:
+### Without a terminal
+
+Drag a case folder, or the folder of an exported dossier, onto `evault-verify.exe`. Or double-click the
+program and choose the folder. The case opens in a window of its own, where **Open Folder…** shows another
+case and **Quit** ends the program. Closing the window with **X** leaves the program running in the
+background, so use **Quit**.
+
+The window is a private (InPrivate) Microsoft Edge window, which leaves no history or cached evidence on the
+PC. Without Edge, the case opens in the default browser, which may keep both.
+
+### In a terminal
+
+`evault-verify.exe` has the same `verify` and `serve` commands as `evault`:
 
 ```powershell
 .\evault-verify.exe verify "D:\cases\port"
 ```
+
+A case with timestamps from a server that is not publicly trusted, such as FreeTSA, needs these commands with
+`--ca-bundle`. The window has no such option and shows those timestamps as failed.
 
 ## Building `evault-verify.exe`
 
@@ -86,6 +101,9 @@ Both programs do all of the following, except where one is named.
   as `TAMPERED`, left out of exports, and answered with 404 by the viewer.
 - **The viewer cannot change the case.** It opens `case.db` with `?mode=ro` and `PRAGMA query_only` (in Rust,
   `SQLITE_OPEN_READ_ONLY`). It has no login, so it only answers this PC unless you change `--host`.
+- **Only its own page can control the window of `evault-verify`.** *Open Folder…* and *Quit* check where a
+  request comes from, so other websites and forms inside captured pages are refused. The `serve` commands
+  do not have these two buttons at all.
 - **The viewer loads nothing from the internet.** Its Content Security Policy is `default-src 'self'`, and
   captured files are served with scripts turned off.
 - **Network recordings are optional.** A web capture's `capture.har` may hold cookies and other private data.

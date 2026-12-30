@@ -23,6 +23,15 @@ pub struct Row {
     pub manifest_sha256: String,
 }
 
+/// Refuse a folder that is not a case.
+pub fn check_case(case_dir: &Path) -> Result<(), String> {
+    let database = case_dir.join("case.db");
+    if is_link(&database) || !database.is_file() {
+        return Err(format!("no case.db in {}", case_dir.display()));
+    }
+    Ok(())
+}
+
 /// Read case.db (artifact id -> row) without ever writing to it.
 pub fn read_index(case_dir: &Path) -> rusqlite::Result<BTreeMap<String, Row>> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;

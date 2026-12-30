@@ -12,6 +12,8 @@
   const expandAllBtn = document.getElementById("expand-all");
   const collapseAllBtn = document.getElementById("collapse-all");
   const reverifyBtn = document.getElementById("reverify-btn");
+  const openFolderBtn = document.getElementById("open-folder-btn");
+  const quitBtn = document.getElementById("quit-btn");
 
   const typeButtons = Array.from(document.querySelectorAll("[data-filter-type]"));
   const tagButtons = Array.from(document.querySelectorAll("[data-filter-tag]"));
@@ -225,6 +227,32 @@
   if (reverifyBtn) {
     reverifyBtn.addEventListener("click", function () {
       window.location.reload();
+    });
+  }
+
+  // Controls of evault-verify's own window. The header proves that this script sent the request.
+  function tellProgram(path) {
+    return fetch(path, { method: "POST", headers: { "X-Evault": "1" } });
+  }
+  if (openFolderBtn) {
+    openFolderBtn.addEventListener("click", function () {
+      openFolderBtn.disabled = true;
+      function showCase() {
+        window.location.replace("/");
+      }
+      tellProgram("/api/switch-case").then(function (response) {
+        openFolderBtn.disabled = false;
+        if (response.status === 200) showCase();
+      }, showCase);
+    });
+  }
+  if (quitBtn) {
+    quitBtn.addEventListener("click", function () {
+      function showStopped() {
+        window.close();
+        document.body.textContent = "evault-verify has stopped. You can close this window.";
+      }
+      tellProgram("/api/shutdown").then(showStopped, showStopped);
     });
   }
 

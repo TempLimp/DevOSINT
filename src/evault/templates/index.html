@@ -23,6 +23,10 @@
       <div class="topbar-actions">
         <span class="verified-clock" dir="ltr">Checked {{ case.verified_at_display }}</span>
         <button type="button" id="reverify-btn" class="btn-topbar">Re-verify Live</button>
+        {% if own_window %}{# Only evault-verify.exe opens one. #}
+        <button type="button" id="open-folder-btn" class="btn-topbar btn-quiet">Open Folder…</button>
+        <button type="button" id="quit-btn" class="btn-topbar btn-quiet">Quit</button>
+        {% endif %}
       </div>
     </div>
   </header>
