@@ -10,6 +10,8 @@ from conftest import run
 from test_timestamp import tsa  # noqa: F401 - fixture: serves a page and timestamps
 from test_web import add_synthetic_web_artifact
 
+from evault import crypto
+
 
 class Links(HTMLParser):
     def __init__(self, html):
@@ -107,10 +109,11 @@ def test_web_captures_are_headed_by_page_title(case, evidence, tmp_path):
 
 
 @pytest.mark.parametrize("name", ["out.zip", "out"])
-def test_strip_har_leaves_recordings_out_and_says_so(case, tmp_path, name):
+def test_strip_har_leaves_recordings_out_and_says_so(case, tmp_path, tsa, name):  # noqa: F811
     capture = add_synthetic_web_artifact(
         case, datetime(2026, 1, 2, tzinfo=UTC), "https://a.example/", "Title"
     )
+    crypto.request_timestamp(capture, tsa.url)
     own_file = tmp_path / "capture.har"  # Evidence that merely shares the name must stay.
     own_file.write_bytes(b"ingested evidence")
     assert run("ingest-file", case, own_file, "--no-tsa").exit_code == 0
@@ -118,18 +121,26 @@ def test_strip_har_leaves_recordings_out_and_says_so(case, tmp_path, name):
     har_name = har.relative_to(case).as_posix()
 
     out = tmp_path / name
-    assert run("export", case, "--out", out, "--strip-har").exit_code == 0
+    result = run("export", case, "--out", out, "--strip-har", "--ca-bundle", tsa.root_pem)
+    assert result.exit_code == 0
+    assert result.stderr.startswith("NOTE: 1 capture.har file(s) left out")
+    assert "MISSING web_capture/capture.har" in result.stderr
     if name.endswith(".zip"):
         with zipfile.ZipFile(out) as archive:
             archive.extractall(out := tmp_path / "fresh")
     assert files_in(out) == files_in(case) - {har_name} | {"index.html"}
     html = assert_links_are_complete(out)
     assert "Network recordings left out:</strong> 1 capture.har file(s)" in html
+    assert "MISSING web_capture/capture.har" in html
     assert f"{har_name} (not included in this export)" in html
     assert hashlib.sha256(har.read_bytes()).hexdigest() in html
 
-    lines = run("verify", out).stdout.splitlines()
-    assert lines == [f"MISSING {out / har_name}", "FAILED: 1 problem(s)"]
+    # What both notices promise: only the recording is missing, and the timestamp still holds.
+    assert run("verify", out, "--ca-bundle", tsa.root_pem).stdout.splitlines() == [
+        f"TIMESTAMPED 2026-01-02T03:04:05+00:00 {out / capture.relative_to(case)}",
+        f"MISSING {out / har_name}",
+        "FAILED: 1 problem(s)",
+    ]
 
 
 def test_har_is_kept_without_the_flag(case, tmp_path):

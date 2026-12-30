@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from conftest import rows, run
 from fastapi.testclient import TestClient
+from test_timestamp import tsa  # noqa: F401 - fixture: timestamps
 
 from evault import capture_web, web
 
@@ -138,6 +139,28 @@ def test_failed_capture_leaves_nothing_behind(case, site, path):
 def test_non_web_urls_are_refused(case, url):
     assert run("capture-url", case, url).exit_code == 2
     assert list((case / "artifacts").iterdir()) == []
+
+
+def test_no_har_capture_is_intact_after_export(case, site, tsa, tmp_path):  # noqa: F811
+    result = run("capture-url", case, f"{site}/page", "--no-har", "--tsa", tsa.url)
+    assert result.exit_code == 0, result.output
+    [folder] = (case / "artifacts").iterdir()
+    files = {"fullpage.png", "page.mhtml", "meta.json"}
+    assert {p.name for p in (folder / "web_capture").iterdir()} == files
+    manifest = json.loads((folder / "manifest.json").read_bytes())
+    assert manifest["files"].keys() == {f"web_capture/{name}" for name in files}
+    viewer = TestClient(web.create_app(case, tsa.root_pem))
+    [item] = viewer.get("/api/case").json()["artifacts"]
+    assert (item["artifact_type"], item["integrity"]["status"]) == ("Web", "timestamped")
+
+    for flags in ([], ["--strip-har"]):
+        out = tmp_path / f"out{len(flags)}"
+        result = run("export", case, "--out", out, "--ca-bundle", tsa.root_pem, *flags)
+        assert (result.exit_code, result.stderr) == (0, "")
+        assert "left out" not in (out / "index.html").read_text("utf-8")
+        result = run("verify", out, "--ca-bundle", tsa.root_pem)
+        assert result.exit_code == 0
+        assert "OK: 1 artifact(s) verified, 1 timestamped" in result.stdout
 
 
 def test_every_capture_command_keeps_the_note_and_tags(case, site, tmp_path):

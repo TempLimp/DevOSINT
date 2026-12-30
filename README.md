@@ -33,6 +33,9 @@ uv run evault ingest-file "D:\cases\port" "D:\inbox\statement.pdf" --source-url 
 uv run evault capture-media "D:\cases\port" "D:\inbox\clip.mp4" --note "Original from the witness" --tags "video"
 uv run evault capture-url "D:\cases\port" "https://example.com/" --note "Before the correction" --tags "press" --timeout 60
 
+# The same, without recording network traffic, which may hold cookies and other private data.
+uv run evault capture-url "D:\cases\port" "https://example.com/" --no-har
+
 # Check that nothing has changed. Works offline, and exits with code 1 if anything has.
 uv run evault verify "D:\cases\port"
 
@@ -40,7 +43,7 @@ uv run evault verify "D:\cases\port"
 uv run evault serve "D:\cases\port"
 
 # Package the case with a printable index.html, as a ZIP file or a folder.
-uv run evault export "D:\cases\port" --out "D:\cases\port.zip" --strip-har
+uv run evault export "D:\cases\port" --out "D:\cases\port.zip"
 ```
 
 The three commands that add evidence all accept `--note`, `--tags`, `--tsa` (another timestamp server) and
@@ -85,8 +88,11 @@ Both programs do all of the following, except where one is named.
   `SQLITE_OPEN_READ_ONLY`). It has no login, so it only answers this PC unless you change `--host`.
 - **The viewer loads nothing from the internet.** Its Content Security Policy is `default-src 'self'`, and
   captured files are served with scripts turned off.
-- **Exports can leave out network recordings.** A web capture's `capture.har` may hold cookies and other
-  private data. `evault export --strip-har` leaves those files out and still lists their hashes.
+- **Network recordings are optional.** A web capture's `capture.har` may hold cookies and other private data.
+  - `evault capture-url --no-har` never records it, so the case and its exports verify as intact.
+  - `evault export --strip-har` leaves it out of an existing case's export and still lists its hash. As that
+    hash is already part of the signed record, `verify` then fails on the export with
+    `MISSING … web_capture/capture.har`. The other files and the timestamps (`.tsr`) still verify.
 - **Timestamps are checked by two independent implementations.** `evault` checks RFC 3161 timestamps with
   OpenSSL and certifi's root certificates. `evault-verify` uses separate Rust code and the same roots. The
   tests give both the same valid, damaged and unusual timestamps and require the same verdict. The few

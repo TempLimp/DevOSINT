@@ -144,6 +144,10 @@ def capture_url(
     timeout: Annotated[
         int, typer.Option(min=1, help="Seconds allowed to load and go network-idle.")
     ] = 30,
+    no_har: Annotated[
+        bool,
+        typer.Option("--no-har", help="Do not record network traffic, which may hold cookies."),
+    ] = False,
     tsa: Tsa = DEFAULT_TSA,
     no_tsa: NoTsa = False,
 ) -> None:
@@ -157,7 +161,7 @@ def capture_url(
     from evault import capture_web
 
     try:
-        folder = capture_web.capture_url(case_dir, url, timeout, note, _split_tags(tags))
+        folder = capture_web.capture_url(case_dir, url, timeout, note, _split_tags(tags), no_har)
     except Error as e:
         typer.echo(f"Capture failed, nothing saved: {e.message}", err=True)
         raise typer.Exit(1)
@@ -229,7 +233,10 @@ def export(
     ] = False,
     strip_har: Annotated[
         bool,
-        typer.Option("--strip-har", help="Leave out capture.har network recordings."),
+        typer.Option(
+            "--strip-har",
+            help="Leave out capture.har network recordings. The copy then fails verify as MISSING.",
+        ),
     ] = False,
     ca_bundle: CaBundle = None,
 ) -> None:
@@ -247,8 +254,16 @@ def export(
         )
         raise typer.Exit(1)
     try:
-        exporter.export_case(case_dir, out, problems, timestamps, strip_har)
+        omitted = exporter.export_case(case_dir, out, problems, timestamps, strip_har)
     except OSError as e:
         typer.echo(f"Export failed, nothing written: {e}", err=True)
         raise typer.Exit(1)
     typer.echo(f"Exported: {out}")
+    if omitted:
+        typer.echo(
+            f"NOTE: {omitted} capture.har file(s) left out after their hashes were recorded, so "
+            "'evault verify' on this copy fails with MISSING web_capture/capture.har for each. "
+            "The other files and the timestamps (.tsr) verify as in the original case. "
+            "To avoid this, capture with --no-har.",
+            err=True,
+        )

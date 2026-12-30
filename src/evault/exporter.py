@@ -62,7 +62,7 @@ img[src*="/keyframes/"] { display: inline-block; max-height: 9rem; }
 {% endif %}
 <p>Exported {{ exported_utc }}. Artifacts: {{ artifacts | length }}.</p>
 {% if omitted %}
-<p><strong>Network recordings left out:</strong> {{ omitted }} capture.har file(s) were removed from this export on request (--strip-har). Their SHA-256 hashes are still listed below. Running "evault verify" on this copy will report them as MISSING.</p>
+<p><strong>Network recordings left out:</strong> {{ omitted }} capture.har file(s) were removed from this export on request (--strip-har). Their SHA-256 hashes, recorded before that, are still listed below, so "evault verify" on this copy fails with MISSING web_capture/capture.har for each. The other files and the timestamps (.tsr) verify as in the original case.</p>
 {% endif %}
 {% for a in artifacts %}
 <section>
@@ -156,11 +156,12 @@ def export_case(
     problems: dict[Path, str],
     timestamps: dict[Path, datetime],
     strip_har: bool,
-) -> None:
+) -> int:
     """Package index.html, case.db and artifacts/ as out: a ZIP if it ends in .zip, else a folder.
 
     Any problems are listed in a warning banner. A failed export leaves nothing at out.
     strip_har leaves out web capture HARs; the dossier says so and still lists their hashes.
+    Returns how many were left out.
     """
     evidence = sorted(crypto.scan(case_dir / "artifacts")[0])
     paths = [case_dir / "case.db", *evidence]
@@ -185,3 +186,4 @@ def export_case(
                 copy.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(path, copy)
         staged.rename(out)
+    return len(omitted)

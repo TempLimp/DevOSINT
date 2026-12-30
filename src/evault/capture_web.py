@@ -14,7 +14,9 @@ from evault import crypto, db
 PROJECT_BROWSERS = Path(__file__).resolve().parents[2] / ".browsers"
 
 
-def capture_url(case_dir: Path, url: str, timeout: int, note: str | None, tags: list[str]) -> Path:
+def capture_url(
+    case_dir: Path, url: str, timeout: int, note: str | None, tags: list[str], no_har: bool
+) -> Path:
     """Capture url into a new artifact folder and return that folder.
 
     Raises playwright's Error if the page does not load and go network-idle within timeout seconds.
@@ -32,7 +34,9 @@ def capture_url(case_dir: Path, url: str, timeout: int, note: str | None, tags: 
             patch.dict(os.environ, driver_env),
             sync_playwright() as p,
             p.chromium.launch(chromium_sandbox=True) as browser,
-            browser.new_context(record_har_path=out / "capture.har") as context,
+            browser.new_context(
+                record_har_path=None if no_har else out / "capture.har"
+            ) as context,
         ):
             chromium_version = browser.version
             page = context.new_page()
