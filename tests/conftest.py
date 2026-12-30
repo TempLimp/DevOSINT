@@ -1,8 +1,12 @@
+import os
 import sqlite3
 from contextlib import closing
 
 import pytest
 import requests
+
+# Typer colours its error messages on GitHub Actions, which splits the text that tests look for.
+os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
 from typer.testing import CliRunner
 
 from evault.cli import app
