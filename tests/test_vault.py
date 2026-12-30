@@ -2,6 +2,9 @@ import hashlib
 import json
 import os
 import re
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from conftest import rows, run
@@ -51,6 +54,22 @@ def test_init_again_keeps_existing_artifacts(case, artifact):
     assert run("init", case).exit_code == 0
     assert len(rows(case)) == 1
     assert run("verify", case).exit_code == 0
+
+
+@pytest.mark.parametrize("command", ["ingest-file", "capture-media"])
+def test_installed_command_takes_arguments_literally(case, tmp_path, command):
+    # CliRunner skips Typer's Windows expansion, where "clip [1].txt" is a pattern for "clip 1.txt".
+    meant, other = tmp_path / "clip [1].txt", tmp_path / "clip 1.txt"
+    meant.write_bytes(b"meant")
+    other.write_bytes(b"other")
+    note = "$PATH %PATH% clip?1.txt"
+    evault = Path(sys.executable).with_name("evault")
+    args = [evault, command, case, meant, "--note", note, "--no-tsa"]
+    subprocess.run(args, cwd=tmp_path, check=True)
+    [row] = rows(case)
+    assert (row["filename"], row["note"]) == (meant.name, note)
+    [saved] = (case / "artifacts").glob("*/raw_media/*")
+    assert (saved.name, saved.read_bytes()) == (meant.name, b"meant")
 
 
 def test_ingest_copies_read_only_and_leaves_source_alone(case, source):

@@ -15,6 +15,12 @@ from evault import capture_media, crypto, db, exporter
 app = typer.Typer(add_completion=False, no_args_is_help=True)
 
 
+def run() -> None:
+    """Start the command line."""
+    # Or Typer takes "clip [1].mp4" for a pattern on Windows, and silently ingests "clip 1.mp4".
+    app(windows_expand_args=False)
+
+
 @app.callback()
 def main() -> None:
     """Portable, deterministic evidence vault."""
