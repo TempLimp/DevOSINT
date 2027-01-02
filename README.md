@@ -1,11 +1,11 @@
 # evault
 
-[![CI](https://github.com/TempLimp/DevOSINT/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/TempLimp/DevOSINT/actions/workflows/ci.yml)
+[![CI](https://github.com/osama-ambusaidi/evault/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/osama-ambusaidi/evault/actions/workflows/ci.yml)
 
 evault is a portable evidence vault. It copies files, media and web pages into a case folder, records the
 SHA-256 hash of every file, and has a timestamp server sign each record. Anyone can check later that
 nothing has changed, either with `evault` or with `evault-verify.exe`, a single Windows program that needs
-no installation. Download that from the [releases](https://github.com/TempLimp/DevOSINT/releases).
+no installation. Download that from the [releases](https://github.com/osama-ambusaidi/evault/releases).
 
 ## Setup
 
